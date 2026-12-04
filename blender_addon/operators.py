@@ -188,29 +188,46 @@ def _migrate_on_load(*_args):
                 print("立ち絵を作り直せません:", p)
 
 
+def startup_output() -> Path:
+    """スタートアップファイル（「ファイル > デフォルト > スタートアップファイルを保存」）に入れたセリフを置くフォルダ。
+    Blender はスタートアップファイルを設定フォルダの config/（アプリテンプレートを使っていれば config/<テンプレート>/）に
+    保存するので、その隣の tachie/。"""
+    root = Path(bpy.utils.user_resource("CONFIG"))
+    template = bpy.context.preferences.app_template
+    return (root / template if template else root) / "tachie"
+
+
 @persistent
 def _move_temp_output(filepath, *_args):
     """未保存のときに一時フォルダへ書き出したもの（音声・口の動き。前の版の立ち絵の連番も）を、保存する .blend のフォルダの
     tachie/ へコピーしてストリップの参照を付け替える。立ち絵の合成画像は共有キャッシュにあるので移さない。
     保存の前に呼ぶので、保存した .blend には新しい場所が入る。
     一時フォルダは OS が消すことがあり、出力フォルダも保存すると //tachie に変わるので、そのままだと口の動きが
-    見つからず閉じた口になり、いずれ音声も消える。出力フォルダを指定しているときは何もしない。"""
-    if not filepath or prefs(bpy.context).output_dir:
+    見つからず閉じた口になり、いずれ音声も消える。出力フォルダを指定しているときは何もしない。
+    スタートアップファイルの保存（Blender は filepath を空で渡す）は設定フォルダの tachie/（`startup_output`）へ移す
+    （移さないとスタートアップファイルから作った新しいファイルのセリフが、一時フォルダが消えたあとに無音になった）。
+    ふつうの保存では、スタートアップファイルから来たセリフも .blend のフォルダへ移す。"""
+    if prefs(bpy.context).output_dir:
         return
-    temp, dest = _temp_output(), Path(filepath).parent / "tachie"
-    if not temp.is_dir() or temp.resolve() == dest.resolve():
+    startup = startup_output()
+    if filepath:
+        sources, dest = [_temp_output(), startup], Path(filepath).parent / "tachie"
+    else:
+        sources, dest = [_temp_output()], startup
+    sources = [r for r in sources if r.is_dir() and r.resolve() != dest.resolve()]
+    if not sources:
         return
     copied: set[Path] = set()
 
     failed: set[Path] = set()
 
-    def copy(rel: Path) -> bool:
-        """コピーできた（か、元が無い）なら True。失敗したものは付け替えない（一時フォルダの方を指したままにする）。"""
-        src, dst = temp / rel, dest / rel
+    def copy(root: Path, rel: Path) -> bool:
+        """コピーできた（か、元が無い）なら True。失敗したものは付け替えない（元の方を指したままにする）。"""
+        src, dst = root / rel, dest / rel
         # 立ち絵は cache/ ごと指すものと cache/<表情>/ を指すものがあるので、上のフォルダをコピー済みなら飛ばす
-        if rel in copied or any(p in copied for p in rel.parents) or not src.exists():
+        if src in copied or any(p in copied for p in src.parents) or not src.exists():
             return True
-        if rel in failed:
+        if src in failed:
             return False
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -220,35 +237,58 @@ def _move_temp_output(filepath, *_args):
                 shutil.copy2(src, dst)
         except OSError as e:
             print(f"{src} を {dst} にコピーできませんでした: {e}")
-            failed.add(rel)
+            failed.add(src)
             return False
-        copied.add(rel)
+        copied.add(src)
         return True
+
+    def under(path: str):
+        full = Path(bpy.path.abspath(path))
+        return next(((root, rel) for root in sources if (rel := _under(full, root)) is not None), None)
 
     targets = []
     for scene in bpy.data.scenes:
         sed = scene.sequence_editor
         for s in sed.strips_all if sed else ():
-            if s.type == "SOUND" and s.sound and (rel := _under(Path(bpy.path.abspath(s.sound.filepath)), temp)):
-                targets.append((s, rel))
-            elif s.type == "IMAGE" and (rel := _under(Path(bpy.path.abspath(s.directory)), temp)):
-                targets.append((s, rel))
+            if s.type == "SOUND" and s.sound and not s.sound.packed_file and (found := under(s.sound.filepath)):
+                targets.append((s, *found))
+            elif s.type == "IMAGE" and (found := under(s.directory)):
+                targets.append((s, *found))
     if not targets:  # 移すものが無ければプリフェッチを止めない（止めると止めたまま保存される）
         return
     moved = 0
     with prefetch.paused():  # 裏で描いている途中のストリップの参照を書き換えると落ちることがある
-        for s, rel in targets:
+        for s, root, rel in targets:
             if s.type == "SOUND":
-                if copy(rel) and copy(rel.with_suffix(".json")):  # 音声と口の動き
+                if copy(root, rel) and copy(root, rel.with_suffix(".json")):  # 音声と口の動き
                     s.sound.filepath = str(dest / rel)  # 相対パスにするかは Blender の保存の設定に任せる
                     moved += 1
-            elif copy(rel):
+            elif copy(root, rel):
                 s.directory = str(dest / rel) + os.sep
                 moved += 1
     # 止めたプリフェッチは少し待ってから戻すので、この保存には止めたまま入る。開いたときに戻す印を付ける
     prefetch.mark_pending_for_save()
     if moved:
-        print(f"一時フォルダのセリフ・立ち絵 {moved} 本を {dest} にコピーしました")
+        print(f"セリフ・立ち絵 {moved} 本を {dest} にコピーしました")
+
+
+def missing_sound(strip) -> bool:
+    """セリフの音声ストリップの wav が無いか（パックしたものはある）。"""
+    sound = strip.sound
+    if sound is None:
+        return True
+    if sound.packed_file:
+        return False
+    return not os.path.isfile(bpy.path.abspath(sound.filepath, library=sound.library))
+
+
+def missing_lines(scene) -> list[str]:
+    """音声の wav が見つからないセリフの id（一時フォルダに書いたまま、OS が消したなど）。"""
+    sed = scene.sequence_editor
+    if sed is None:
+        return []
+    return list(dict.fromkeys(s["tachie_id"] for s in sed.strips
+                              if s.type == "SOUND" and s.get("tachie_id") and missing_sound(s)))
 
 
 def scene_fps(scene) -> float:
@@ -3295,6 +3335,9 @@ class TACHIE_OT_regenerate_all(bpy.types.Operator):
         name="キャラクターの声を当て直す", default=False,
         description="セリフごとの声・スタイル・音量などを、キャラクターの今の既定値に置き換える",
         options={"SKIP_SAVE"})  # 前回の値が残ると、ふつうの「全セリフを再生成」でセリフごとの声が消える
+    missing_only: bpy.props.BoolProperty(
+        name="音声が見つからないセリフだけ", default=False, options={"SKIP_SAVE"},
+        description="wav が見つからないセリフだけ作り直す（立ち絵は自動の反映に任せる）")
 
     def execute(self, context):
         sed = seq_scene(context).sequence_editor
@@ -3302,12 +3345,14 @@ class TACHIE_OT_regenerate_all(bpy.types.Operator):
             return {"CANCELLED"}
         settings = seq_scene(context).tachie
         only = settings.character().name if self.character_only and settings.character() else None
+        wanted = set(missing_lines(seq_scene(context))) if self.missing_only else None
         firsts = {}
         for s in sed.strips:
             cid = s.get("tachie_id")
-            if cid and (only is None or s.get("tachie_character") == only):
+            if cid and (only is None or s.get("tachie_character") == only) and (wanted is None or cid in wanted):
                 firsts[cid] = min(firsts.get(cid, s.left_handle), s.left_handle)
-        stills = [s for s in sed.strips if s.get("tachie_still") and (only is None or s["tachie_still"] == only)]
+        stills = [] if self.missing_only else \
+            [s for s in sed.strips if s.get("tachie_still") and (only is None or s["tachie_still"] == only)]
         # 後ろから作り直すと、長さが変わってずらしても未処理のセリフの位置を追いかけなくてよい
         count = 0
         wm = context.window_manager

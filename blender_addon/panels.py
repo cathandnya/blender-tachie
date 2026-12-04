@@ -93,6 +93,19 @@ def draw_timeline(layout, scene) -> None:
     box.operator("tachie.timeline_revert", text="元に戻す")
 
 
+def draw_missing_sounds(layout, scene) -> None:
+    """音声の wav が見つからないセリフ（一時フォルダに書いたまま OS が消したなど）を知らせ、作り直すボタンを出す。"""
+    from .operators import missing_lines
+
+    missing = missing_lines(scene)
+    if not missing:
+        return
+    box = layout.box()
+    box.alert = True
+    box.label(text=f"音声が見つからないセリフが {len(missing)} 件", icon="ERROR")
+    box.operator("tachie.regenerate_all", text="音声を作り直す", icon="FILE_REFRESH").missing_only = True
+
+
 class TACHIE_PT_main(_Panel, bpy.types.Panel):
     bl_label = "Blender Tachie"
 
@@ -112,6 +125,7 @@ class TACHIE_PT_main(_Panel, bpy.types.Panel):
         col.operator("tachie.character_move", text="", icon="TRIA_DOWN").direction = "DOWN"
 
         draw_timeline(layout, seq_scene(context))
+        draw_missing_sounds(layout, seq_scene(context))
         ch = s.character()
         tachie = ch is not None and bool(ch.folder)  # 立ち絵のあるキャラ
         row = layout.row(align=True)

@@ -18,6 +18,9 @@ characters_toml, out = map(Path, sys.argv[sys.argv.index("--") + 1:])
 out.mkdir(parents=True, exist_ok=True)
 
 addon_utils.enable("bl_ext.user_default.blender_tachie", default_set=True)
+# Blender 5.3 の `extension install-file -e` は一時ユーザーフォルダに設定（userpref.blend）を書かないので、ここで書く
+# （書かないと smoke.sh の 2 段目で開いた Blender にアドオンが入っておらず、開いたときの処理を確かめられない）
+bpy.ops.wm.save_userpref()
 prefs = bpy.context.preferences.addons["bl_ext.user_default.blender_tachie"].preferences
 prefs.output_dir = str(out / "tachie")
 prefs.voicevox_url = os.environ.get("VOICEVOX_URL", prefs.voicevox_url)
@@ -2231,6 +2234,41 @@ bpy.ops.file.make_paths_relative()
 assert all(x.directory.startswith("//") and not ops.missing_images(x) for x in stills), [x.directory for x in stills]
 bpy.ops.file.make_paths_absolute()
 assert not any(ops.missing_images(x) for x in stills)
+
+# スタートアップファイルの保存（save_pre に filepath が空で来る）: 一時フォルダのセリフを設定フォルダの tachie/ へ移し、
+# ふつうの保存ではそこから .blend のフォルダへ移す（移さないと、スタートアップから作ったファイルのセリフが無音になった）
+moving = next(x for x in sed.strips if x.type == "SOUND" and x.get("tachie_id"))
+orig_wav = Path(bpy.path.abspath(moving.sound.filepath))
+temp_wav = ops._temp_output() / "lines" / f"smoke-{orig_wav.name}"
+temp_wav.parent.mkdir(parents=True, exist_ok=True)
+shutil.copy2(orig_wav, temp_wav)
+shutil.copy2(orig_wav.with_suffix(".json"), temp_wav.with_suffix(".json"))
+moving.sound.filepath = str(temp_wav)
+saved_output, prefs.output_dir = prefs.output_dir, ""
+blend_path = bpy.data.filepath
+startup = ops.startup_output()
+assert startup.is_relative_to(Path(os.environ["BLENDER_USER_RESOURCES"])), startup  # 普段の設定フォルダは汚さない
+bpy.ops.wm.save_homefile()
+# 一時ユーザーフォルダでも、次に起動する Blender が読むので残さない
+(Path(bpy.utils.user_resource("CONFIG")) / "startup.blend").unlink()
+assert bpy.data.filepath == blend_path
+assert Path(moving.sound.filepath) == startup / "lines" / temp_wav.name, moving.sound.filepath
+assert (startup / "lines" / temp_wav.with_suffix(".json").name).is_file()
+project = out / "from_startup" / "project.blend"
+project.parent.mkdir(exist_ok=True)
+ops._move_temp_output(str(project))
+assert Path(bpy.path.abspath(moving.sound.filepath)) == project.parent / "tachie" / "lines" / temp_wav.name
+prefs.output_dir = saved_output
+temp_wav.unlink()
+temp_wav.with_suffix(".json").unlink()
+# 音声の wav が無いセリフ: パネルに知らせ、それだけ作り直す
+moving.sound.filepath = str(out / "from_startup" / "gone.wav")
+missing_id = moving["tachie_id"]
+assert ops.missing_lines(scene) == [missing_id]
+n_lines = len(lines())
+run(bpy.ops.tachie.regenerate_all, missing_only=True)  # 作り直したセリフは新しい id になる
+assert not ops.missing_lines(scene) and len(lines()) == n_lines
+assert not any(x.get("tachie_id") == missing_id for x in sed.strips)
 
 # キャラクター追加の初期値: アドオン設定 → 素材の tachie.toml → 素材の preset.ini（YMM4 の表情プリセット）→ 固定値
 from bl_ext.user_default.blender_tachie import operators as ops  # noqa: E402

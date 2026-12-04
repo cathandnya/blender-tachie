@@ -133,7 +133,12 @@ Video Sequencer に並べる。YMM4 の「動く立ち絵」素材も読み込�
   `<素材の名前>-<場所のハッシュ>/<表情のハッシュ>/`（`material_cache_dir`。「素材を読み直す」はこのシーンのキャラの素材の分だけ消す）。
   未保存で置いたものは、保存するとき（`save_pre` の `operators._move_temp_output`）に `.blend のフォルダ/tachie/` へコピーして
   音声・立ち絵の参照を付け替える（一時フォルダは OS が消すことがあり、保存すると出力フォルダも変わって口の動きが見つから
-  なくなった）。口の動きは音声ストリップの wav の隣を先に探す（`motion.motion_paths`）。
+  なくなった）。スタートアップファイルの保存（Blender 5.3 は save_pre に filepath を空で渡す）は設定フォルダの
+  `config/<アプリテンプレート>/tachie/`（`startup_output`）へ移し、ふつうの保存ではそこからも .blend のフォルダへ移す
+  （移さないとスタートアップファイルから作ったファイルのセリフが、一時フォルダが消えたあとに無音になった）。
+  wav が見つからないセリフ（`missing_lines`）はサイドバーの上（`panels.draw_missing_sounds`）に件数を出し、
+  「音声を作り直す」（`tachie.regenerate_all(missing_only=True)`）でそれだけ作り直す。
+  口の動きは音声ストリップの wav の隣を先に探す（`motion.motion_paths`）。
   Blender の入力欄には改行を入れられない（Enter も Shift+Enter も入力の確定）ので、字幕の改行は `\n`（¥n）と書く。
   合成できなかった（VOICEVOX に接続できないなど）ときは、ダイアログ（セリフを追加・セリフを編集・発音を編集）の入力を
   `operators._unsent`（(ダイアログ, セリフの id) → 入力。追加はキャラ名）に覚え、次に同じダイアログを開いたときに戻す（報告に
