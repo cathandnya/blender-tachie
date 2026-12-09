@@ -266,6 +266,10 @@ Video Sequencer に並べる。YMM4 の「動く立ち絵」素材も読み込�
   立ち絵に重なるそのキャラのセリフ（`_line_heads`）の lines/<id>.json の音量（立ち絵の区間で切る）、登場・退場はそのキャラの
   立ち絵（チャンネルは問わない）が続いて並ぶまとまりの最初と最後。
   立ち絵ごとの位置・大きさは立ち絵ストリップの `tachie_pos_x` / `tachie_pos_y` / `tachie_scale`（作り直しで引き継ぐ）。
+  Blender の「変形」で直接変えた位置・大きさ・回転は `properties.absorb_transform` がこの値と `tachie_rotation` に取り込む
+  （`apply_placement` が最後に書いた変形を `tachie_placed_xf` に覚えて比べる。キーのある欄は取り込まない。呼ぶのは
+  `apply_placement` の頭・`remake_still` の頭・自動の反映（`motion.sync_still_transforms`）・`refresh_motion` のキーを消す前。
+  取り込まないと表情を変えたときなどに黙って元に戻っていた）。
   この 3 つはユーザーがキーフレームを打てる（`motion.POSE_KEYS`。アドオンは打たない）。打った立ち絵は `refresh_motion` の最後に
   `_apply_pose_curves` が、今のフレームの値（`apply_placement` が当てた元の位置）からの差をアドオンの動きの offset / scale に
   重ねて、立ち絵の区間の毎フレームに直線のキーで打ち直す。署名はキーの値（今のフレームの値は再生で変わるため）。

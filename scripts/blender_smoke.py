@@ -960,6 +960,41 @@ for key in ("tachie_pos_x", "tachie_pos_y"):
     mimg[key] = 0.0 if key == "tachie_pos_y" else x_home
 del mimg["tachie_home"]
 ops.refresh_motion_now(scene)
+# Blender の「変形」で直接変えた位置・回転・大きさは、作り直しても戻さず立ち絵ごとの値に取り込む
+import math  # noqa: E402
+
+from bl_ext.user_default.blender_tachie import properties as props_mod  # noqa: E402
+
+mimg = still("四国めたん")
+keyed_xf = props_mod._keyed_transform(mimg)
+want = {k: float(mimg.get(k, v)) for k, v in (("tachie_pos_x", 0.0), ("tachie_pos_y", 0.0), ("tachie_scale", 1.0),
+                                              ("tachie_rotation", 0.0))}
+orig = dict(want)
+if "offset_x" not in keyed_xf:
+    mimg.transform.offset_x += (-1 if mimg.use_flip_x else 1) * 0.05 * r.resolution_x
+    want["tachie_pos_x"] += 0.05
+if "rotation" not in keyed_xf:
+    mimg.transform.rotation = math.radians(-12)
+    want["tachie_rotation"] = 12.0
+if "scale_x" not in keyed_xf:
+    mimg.transform.scale_x = mimg.transform.scale_y = 0.8
+    want["tachie_scale"] = 0.8
+assert len(keyed_xf) < 4, keyed_xf  # どれかは確かめる
+xf = [getattr(mimg.transform, a) for a in ("offset_x", "rotation", "scale_x")]
+activate(mimg)
+run(bpy.ops.tachie.remake_still)
+mimg = still("四国めたん")
+for k, v in want.items():
+    assert abs(float(mimg.get(k, 0.0)) - v) < 1e-4, (k, mimg.get(k), v)
+for a, v in zip(("offset_x", "rotation", "scale_x"), xf):
+    if a not in keyed_xf:
+        assert abs(getattr(mimg.transform, a) - v) < 1e-3, (a, getattr(mimg.transform, a), v)
+ops.refresh_motion_now(scene)  # 取り込んだあとは、作り直しても値は変わらない
+assert all(abs(float(mimg.get(k, 0.0)) - v) < 1e-4 for k, v in want.items())
+for k, v in orig.items():
+    mimg[k] = v
+ops.refresh_motion_now(scene)
+assert abs(mimg.transform.scale_x - orig["tachie_scale"]) < 1e-6 or "scale_x" in keyed_xf
 s.headline_text, s.headline_seconds = "第 1 章 Blender で動画", 2.0
 scene.frame_current = 1
 run(bpy.ops.tachie.add_headline)

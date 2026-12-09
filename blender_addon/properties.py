@@ -1,3 +1,4 @@
+import math
 import re
 import unicodedata
 from typing import Callable
@@ -283,12 +284,65 @@ def lay(ch, name: str):
     return getattr(ch, layout_prop(ch, name))
 
 
-def apply_placement(strip, ch) -> None:
-    """立ち位置・左右反転（`still_flip`）と、立ち絵ごとの位置・大きさ（tachie_pos_x / tachie_pos_y / tachie_scale）を設定する。
+# 立ち絵ストリップの変形のうち、アドオンが書いた値を覚えておくもの（`apply_placement`）
+PLACED_KEY = "tachie_placed_xf"
+_XF_ATTRS = ("offset_x", "offset_y", "scale_x", "scale_y", "rotation")
+
+
+def _keyed_transform(strip) -> set[str]:
+    """F カーブのある変形の欄（キーで動かしている欄は、その場で変えてもフレームを動かすと戻るので取り込まない）。"""
+    scene = strip.id_data
+    ad = scene.animation_data
+    if ad is None or ad.action is None:
+        return set()
+    from bpy_extras import anim_utils
+
+    bag = anim_utils.action_get_channelbag_for_slot(ad.action, ad.action_slot)
+    if bag is None:
+        return set()
+    prefix = strip.path_from_id("transform") + "."
+    return {f.data_path[len(prefix):] for f in bag.fcurves if f.data_path.startswith(prefix)}
+
+
+def absorb_transform(strip, ch) -> bool:
+    """Blender の「変形」で直接変えた立ち絵の位置・大きさ・回転を、立ち絵ごとの値（tachie_pos_x / tachie_pos_y /
+    tachie_scale / tachie_rotation）に取り込む。取り込んだら True。
+
+    アドオンが最後に書いた値（`PLACED_KEY`）と比べる。描き直す（`apply_placement`）と変形を立ち絵ごとの値から
+    計算し直すので、取り込まないと表情を変えたときなどに黙って元に戻っていた。キーのある欄は取り込まない。"""
+    placed = strip.get(PLACED_KEY)
+    if placed is None or len(placed) != len(_XF_ATTRS):
+        return False
+    t = strip.transform
+    keyed = _keyed_transform(strip)
+    moved = {a for a, old in zip(_XF_ATTRS, placed)
+             if a not in keyed and abs(getattr(t, a) - old) > 1e-4 * max(1.0, abs(old))}
+    if not moved:
+        return False
+    render = ch.id_data.render
+    if "offset_x" in moved:
+        offset = -t.offset_x if strip.use_flip_x else t.offset_x
+        strip["tachie_pos_x"] = round(offset / render.resolution_x - lay(ch, "position_x"), 6)
+    if "offset_y" in moved:
+        strip["tachie_pos_y"] = round(t.offset_y / render.resolution_y - lay(ch, "position_y"), 6)
+    if "scale_x" in moved or "scale_y" in moved:  # 立ち絵の大きさは縦横同じ（変えた方を使う）
+        strip["tachie_scale"] = round(t.scale_x if "scale_x" in moved else t.scale_y, 6)
+    if "rotation" in moved:  # 立ち絵の回転角は度で時計回りが正
+        strip["tachie_rotation"] = round(-math.degrees(t.rotation), 4)
+    strip[PLACED_KEY] = [getattr(t, a) for a in _XF_ATTRS]
+    return True
+
+
+def apply_placement(strip, ch, absorb: bool = True) -> None:
+    """立ち位置・左右反転（`still_flip`）と、立ち絵ごとの位置・大きさ（tachie_pos_x / tachie_pos_y / tachie_scale）・
+    回転角（tachie_rotation）を設定する。先に、Blender の変形で直接変えた値を取り込む（`absorb_transform`）。
 
     use_flip_x はずらした位置ごと画面中央で反転するので、反転するときは位置の符号を逆にしておく。
     拡大・回転の中心は足元（下の中央）にする（大きさを変えても足の位置が動かず、揺れは足元が軸になる）。
+    `absorb` を外すのは、先に取り込んでからキーを消したとき（`motion.refresh_motion`）。
     """
+    if absorb:
+        absorb_transform(strip, ch)
     render = ch.id_data.render
     flip = still_flip(strip, ch)
     strip.use_flip_x = flip
@@ -297,7 +351,9 @@ def apply_placement(strip, ch) -> None:
     strip.transform.offset_y = (lay(ch, "position_y") + strip.get("tachie_pos_y", 0.0)) * render.resolution_y
     scale = strip.get("tachie_scale", 1.0)
     strip.transform.scale_x = strip.transform.scale_y = scale
+    strip.transform.rotation = -math.radians(float(strip.get("tachie_rotation", 0.0)))
     strip.transform.origin = (0.5, 0.0)
+    strip[PLACED_KEY] = [getattr(strip.transform, a) for a in _XF_ATTRS]
 
 
 def load_font(path: str):

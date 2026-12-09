@@ -19,7 +19,7 @@ from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from . import channels as lanes
 from . import timeline
-from .properties import AUDIO_PROPS, BAKED_AUDIO, ENGINE_PRESETS, LINE_LAYOUTS, apply_headline, apply_name, PART_PROPS, SLOT_CATEGORIES, VOICE_PROPS, TachieStripName, apply_placement, apply_subtitle, apply_text_size, lay, clear_text_input, place_text, still_flip, system_fonts, text_offset, text_style
+from .properties import AUDIO_PROPS, BAKED_AUDIO, ENGINE_PRESETS, LINE_LAYOUTS, apply_headline, apply_name, PART_PROPS, SLOT_CATEGORIES, VOICE_PROPS, TachieStripName, absorb_transform, apply_placement, apply_subtitle, apply_text_size, lay, clear_text_input, place_text, still_flip, system_fonts, text_offset, text_style
 from .tachie_studio.pipeline import (CharacterConfig, FrameCache, Line, idle_frames, load_characters, load_script,
                                      parse_script, render_line)
 from .tachie_studio.pipeline.render import LineMotion, still_frames
@@ -1587,7 +1587,7 @@ def _apply_faces_later():
     with bpy.context.temp_override(window=window) if window else _nullcontext(), prefetch.paused():
         # refresh_faces は seq_scene(context) を描き直すので、そのシーンだけを見る（他のシーンは
         # シーケンサーに映ったときに反映する）
-        from .motion import sync_text_offsets
+        from .motion import sync_still_transforms, sync_text_offsets
 
         scene = seq_scene(bpy.context)
         _applying_faces = True
@@ -1597,6 +1597,7 @@ def _apply_faces_later():
                 print("チャンネルを整理できません:", p)
             # プレビューで動かした字幕は、ずらす量に書き戻してから（動きの作り直しで元の位置に戻さないため）
             sync_text_offsets(scene)
+            sync_still_transforms(scene)  # 変形で直接動かした立ち絵も、立ち絵ごとの値に取り込む
             signature = auto_signature(scene)
             applied = _applied_signatures.get(scene.name, ("", "", ""))
             if signature == applied:
@@ -1749,6 +1750,7 @@ def remake_still(context, strip, preset: str | None = None, problems: list | Non
             parts = preset_parts(ch, preset)
     start, frames = strip.left_handle, strip.right_handle - strip.left_handle
     character_cache(context, ch, clean_parts(parts, ch))  # 素材が読めないときは消す前に失敗させる
+    absorb_transform(strip, ch)  # 変形で直接変えた位置・大きさ・回転を、引き継ぐ立ち絵ごとの値に取り込む
     pose = get_pose(strip)
     # 今のチャンネル（空いていれば、そこに置き直す）。先にレーンを合わせる（古いレーンのチャンネルを持ったまま
     # 置き直すと、手で動かしたものに見えてレーンに戻らない）

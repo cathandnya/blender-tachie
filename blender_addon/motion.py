@@ -15,7 +15,7 @@ from pathlib import Path
 
 import bpy
 
-from .properties import apply_placement, apply_text_size, lay, name_height, place_text, text_offset, text_style
+from .properties import absorb_transform, apply_placement, apply_text_size, lay, name_height, place_text, text_offset, text_style
 from .tachie_studio.ymmp import jump_keys
 
 # 声が出ているとみなす音量（lipsync.mouth の無音のしきい値と同じ）
@@ -417,13 +417,16 @@ def refresh_motion(scene, lines_dir: Path) -> int:
 
     texts = [s for s in sed.strips if s.type == "TEXT" and s.get("tachie_id")
              and (_appears(*appear_of(s)) or s.get("tachie_fade_keyed"))]
-    clear_motion(scene, {s.name for s in sed.strips if owner(s) is not None} | {s.name for s in texts})
     images = [s for s in sed.strips if owner(s) in characters]
+    # 変形で直接変えた値は、キーを消す前に取り込む（消したあとは、キーで動いていた欄に最後に計算した値が残っていて、
+    # 直接変えたものと見分けられない）
+    for s in images:
+        absorb_transform(s, characters[owner(s)])
+    clear_motion(scene, {s.name for s in sed.strips if owner(s) is not None} | {s.name for s in texts})
     fps = scene.render.fps / scene.render.fps_base
     width, height = scene.render.resolution_x, scene.render.resolution_y
     for s in images:  # キーフレームの無い元の状態
-        apply_placement(s, characters[owner(s)])
-        s.transform.rotation = base_rotation(s)
+        apply_placement(s, characters[owner(s)], absorb=False)
         s.blend_alpha = base_opacity(s)
     # セリフごとの字幕の位置（字幕ストリップでずらした量をキャラ名にも写す）。tachie_sub_x を持たない古いセリフの
     # 字幕は触らない（手で動かした location を、動きの作り直しのたびに既定の位置へ戻さないため）
@@ -588,6 +591,16 @@ def sync_text_offsets(scene) -> int:
             t["tachie_sub_x"], t["tachie_sub_y"] = offsets[t["tachie_id"]]
             place_text(t, characters[t["tachie_character"]], t.get("tachie_placed_text", t.get("tachie_text", "")))
     return len(offsets)
+
+
+def sync_still_transforms(scene) -> int:
+    """Blender の「変形」で直接変えた立ち絵の位置・大きさ・回転を、立ち絵ごとの値に取り込む（`absorb_transform`）。
+    取り込んだ立ち絵の数を返す。自動の反映が署名を比べる前に呼ぶ（パネルの値も変えた値になる）。"""
+    sed = scene.sequence_editor
+    if sed is None:
+        return 0
+    characters = {c.name: c for c in scene.tachie.characters}
+    return sum(absorb_transform(s, characters[owner(s)]) for s in sed.strips if owner(s) in characters)
 
 
 def motion_signature(scene) -> str:
